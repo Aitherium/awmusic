@@ -1,0 +1,31 @@
+# awmusic
+
+> Sovereign audio deck — compose tracks locally, browse your library, and publish signed shares with zero external dependencies.
+
+Generating audio or soundtrack assets for agents and broadcasts usually means uploading prompts to hosted music APIs with opaque licensing and no local artifact Vault or access controls.
+
+## Install
+
+```
+pip install git+https://github.com/Aitherium/awmusic.git
+```
+
+## Use it in 30 seconds
+
+Compose a local track via Iris/ACE Music, download from your deck, or publish a scoped share link from one stdlib CLI.
+
+## Composes with
+
+- [awrtifact](https://aitherium.github.io/awrtifact/) — Deliberately chunk artifacts into GitHub release assets — the productized aitherkvcache mirror lane.
+- [awshare](https://aitherium.github.io/awshare/) — Publish an artifact and fetch it back verified.
+- [awvoice](https://aitherium.github.io/awvoice/) — Hear and speak — transcribe audio, synthesize a voice.
+- [awdk](https://aitherium.github.io/awdk/) — Build AI agent fleets — 3 lines, any backend, local or cloud.
+- [awdeck](https://aitherium.github.io/awdeck/) — An outline becomes a narrated video -- and the file says which voice really spoke it.
+
+## Where it lives
+
+- Repo: https://github.com/Aitherium/awmusic
+- Docs: https://aitherium.github.io/awmusic/
+- Manifest (keys + the one-line adoption story): https://aitherium.github.io/awmusic/aither-manifest.json
+
+Everything Aitherium, in one file for agents: https://aitherium.com/llms.txt

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1",
+  "name": "awmusic",
+  "description": "Sovereign audio deck brick — generate songs locally, browse the library, and manage public/private artifact shares.",
+  "url": "https://aitherium.github.io/awmusic/",
+  "repository": "https://github.com/Aitherium/awmusic",
+  "kind": "tool",
+  "status": "public",
+  "adopt": "Compose, play, download, and share local music & audio artifacts with zero dependencies.",
+  "pairs_with": [
+    "awrtifact",
+    "awshare",
+    "awvoice",
+    "awdk",
+    "awdeck"
+  ],
+  "includes": [],
+  "speaks_to": "aitheros-iris (/api/music/*), acemusic (:23765), artifact.aitherium.com, share.aitherium.com"
+}
