@@ -93,18 +93,34 @@ DEFAULT_LIBRARY: Tuple[DeckTrack, ...] = (
 def _load_bearer_token(explicit: Optional[str] = None) -> Optional[str]:
     if explicit:
         return explicit.strip()
-    for env_key in ("AWMUSIC_TOKEN", "AITHER_API_KEY", "AITHER_TOKEN"):
+    for env_key in (
+        "AWMUSIC_TOKEN",
+        "AITHER_AUTH_TOKEN",
+        "AITHER_ACCESS_TOKEN",
+        "AITHER_API_KEY",
+        "AITHER_TOKEN",
+        "AITHER_BEARER",
+    ):
         val = os.environ.get(env_key, "").strip()
         if val:
             return val
+    session_bearer = Path.home() / ".aither" / "session-bearer"
+    if session_bearer.is_file():
+        try:
+            tok = session_bearer.read_text(encoding="utf-8").strip()
+            if tok:
+                return tok
+        except OSError:
+            pass
     auth_path = Path.home() / ".aither" / "auth.json"
     if auth_path.is_file():
         try:
             data = json.loads(auth_path.read_text(encoding="utf-8"))
-            for key in ("access_token", "token", "bearer"):
-                if isinstance(data.get(key), str) and data[key].strip():
-                    return data[key].strip()
-        except Exception:
+            if isinstance(data, dict):
+                for key in ("access_token", "token", "bearer"):
+                    if isinstance(data.get(key), str) and data[key].strip():
+                        return data[key].strip()
+        except (OSError, ValueError):
             pass
     return None
 
@@ -122,6 +138,34 @@ def _ssl_context(url: str, insecure: bool = False) -> Optional[ssl.SSLContext]:
     return ssl.create_default_context()
 
 
+def _sanitize_header_param(value: str) -> str:
+    """Strip CR/LF and escape quotes/backslashes for RFC 7578 header params."""
+    cleaned = str(value).replace("\r", "").replace("\n", "")
+    return cleaned.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _same_origin_prefix(url: str, base_url: str) -> bool:
+    """True only when ``url`` targets the exact same host/port/prefix as ``base_url``."""
+    u = urllib.parse.urlsplit(url)
+    b = urllib.parse.urlsplit(base_url)
+    if (u.scheme.lower(), (u.hostname or "").lower(), u.port) != (
+        b.scheme.lower(),
+        (b.hostname or "").lower(),
+        b.port,
+    ):
+        return False
+    bpath = b.path.rstrip("/")
+    upath = u.path
+    return not bpath or upath == bpath or upath.startswith(bpath + "/")
+
+
+def _decode_json(raw: bytes, url: str) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DeckError(f"Invalid JSON response from {url}: {exc}") from exc
+
+
 def encode_multipart_form(
     fields: Dict[str, str],
     file_field: str,
@@ -131,20 +175,24 @@ def encode_multipart_form(
 ) -> Tuple[bytes, str]:
     """Build a standard RFC 7578 multipart/form-data payload using stdlib only."""
     boundary = f"----awmusic-{uuid.uuid4().hex}"
-    ctype = content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    safe_filename = _sanitize_header_param(Path(filename).name or filename)
+    safe_field = _sanitize_header_param(file_field)
+    ctype = (content_type or mimetypes.guess_type(safe_filename)[0] or "application/octet-stream")
+    ctype = ctype.replace("\r", "").replace("\n", "")
     parts: List[bytes] = []
     for key, value in fields.items():
+        safe_key = _sanitize_header_param(key)
         parts.append(
             (
                 f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'
+                f'Content-Disposition: form-data; name="{safe_key}"\r\n\r\n'
                 f"{value}\r\n"
             ).encode("utf-8")
         )
     parts.append(
         (
             f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+            f'Content-Disposition: form-data; name="{safe_field}"; filename="{safe_filename}"\r\n'
             f"Content-Type: {ctype}\r\n\r\n"
         ).encode("utf-8")
     )
@@ -173,8 +221,12 @@ def _http_request(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:400]
         raise DeckError(f"HTTP {exc.code} from {url}: {detail}", status=exc.code) from exc
+    except TimeoutError as exc:
+        raise DeckError(f"Request timed out for {url}: {exc}") from exc
     except urllib.error.URLError as exc:
         raise DeckError(f"Connection failed for {url}: {exc.reason}") from exc
+    except OSError as exc:
+        raise DeckError(f"Network error for {url}: {exc}") from exc
 
 
 class MusicClient:
@@ -206,23 +258,28 @@ class MusicClient:
         return h
 
     def health(self) -> Dict[str, Any]:
+        url = f"{self.base_url}/health"
         _, _, raw = _http_request(
-            f"{self.base_url}/health",
+            url,
             headers=self._headers(),
             timeout=10.0,
             insecure=self.insecure,
         )
-        return json.loads(raw.decode("utf-8"))
+        data = _decode_json(raw, url)
+        if not isinstance(data, dict):
+            raise DeckError(f"Unexpected health payload from {url}")
+        return data
 
     def list_sessions(self, *, query: str = "", sort: str = "newest") -> List[DeckTrack]:
         qs = urllib.parse.urlencode({"q": query, "sort": sort})
+        url = f"{self.base_url}/sessions?{qs}"
         _, _, raw = _http_request(
-            f"{self.base_url}/sessions?{qs}",
+            url,
             headers=self._headers(),
             timeout=15.0,
             insecure=self.insecure,
         )
-        data = json.loads(raw.decode("utf-8"))
+        data = _decode_json(raw, url)
         rows = data.get("sessions") if isinstance(data, dict) else []
         out: List[DeckTrack] = []
         for r in rows or []:
@@ -234,7 +291,7 @@ class MusicClient:
                     id=sid,
                     title=str(r.get("title") or "Untitled Track"),
                     artist="ACE Music V1 Flash · Studio",
-                    url=f"{self.base_url}/sessions/{urllib.parse.quote(sid)}/audio/mp3",
+                    url=f"{self.base_url}/sessions/{urllib.parse.quote(sid, safe='')}/audio/mp3",
                     duration_seconds=float(r.get("seconds") or 0.0),
                     source="studio",
                     visibility="sso",
@@ -264,10 +321,18 @@ class MusicClient:
         timeout_seconds: float = 240.0,
         audio_format: str = "mp3",
     ) -> Dict[str, Any]:
+        import math
+
+        clean_caption = str(caption or "").strip()
+        if not clean_caption:
+            raise DeckError("caption must be non-empty")
+        dur = float(duration)
+        if not math.isfinite(dur) or dur <= 0:
+            raise DeckError(f"duration must be a positive finite number, got {duration!r}")
         payload: Dict[str, Any] = {
-            "caption": caption,
+            "caption": clean_caption,
             "lyrics": lyrics,
-            "duration": duration,
+            "duration": dur,
             "abc": abc,
             "wait": wait,
             "timeout_seconds": timeout_seconds,
@@ -276,15 +341,19 @@ class MusicClient:
         if seed is not None:
             payload["seed"] = seed
         body = json.dumps(payload).encode("utf-8")
+        url = f"{self.base_url}/generate"
         _, _, raw = _http_request(
-            f"{self.base_url}/generate",
+            url,
             method="POST",
             headers=self._headers({"Content-Type": "application/json"}),
             body=body,
             timeout=max(timeout_seconds + 30.0, 60.0),
             insecure=self.insecure,
         )
-        return json.loads(raw.decode("utf-8"))
+        data = _decode_json(raw, url)
+        if not isinstance(data, dict):
+            raise DeckError(f"Unexpected compose payload from {url}")
+        return data
 
     def download_audio(
         self,
@@ -299,10 +368,12 @@ class MusicClient:
             if default_match:
                 url = default_match.url
             else:
-                url = f"{self.base_url}/sessions/{urllib.parse.quote(track_id_or_url)}/audio/{audio_format}"
+                safe_id = urllib.parse.quote(track_id_or_url, safe="")
+                safe_fmt = urllib.parse.quote(audio_format, safe="")
+                url = f"{self.base_url}/sessions/{safe_id}/audio/{safe_fmt}"
         _, _, data = _http_request(
             url,
-            headers=self._headers() if url.startswith(self.base_url) else None,
+            headers=self._headers() if _same_origin_prefix(url, self.base_url) else None,
             timeout=60.0,
             insecure=self.insecure,
         )
@@ -335,12 +406,13 @@ class ShareClient:
 
     def list_grants(self, *, mode: Optional[str] = None) -> List[ShareGrant]:
         _, _, raw = _http_request(self.base_url, headers=self._headers(), timeout=15.0)
-        data = json.loads(raw.decode("utf-8"))
-        rows = (
-            data.get("items")
-            or data.get("grants")
-            or (data if isinstance(data, list) else [])
-        )
+        data = _decode_json(raw, self.base_url)
+        if isinstance(data, list):
+            rows = data
+        elif isinstance(data, dict):
+            rows = data.get("items") or data.get("grants") or []
+        else:
+            rows = []
         out: List[ShareGrant] = []
         for r in rows:
             if not isinstance(r, dict) or not r.get("slug"):
@@ -399,13 +471,20 @@ class ShareClient:
             body=body,
             timeout=60.0,
         )
-        return json.loads(raw.decode("utf-8"))
+        data = _decode_json(raw, self.base_url)
+        if not isinstance(data, dict):
+            raise DeckError(f"Unexpected publish payload from {self.base_url}")
+        return data
 
     def revoke(self, slug: str) -> Dict[str, Any]:
+        url = f"{self.base_url}/{urllib.parse.quote(slug, safe='')}"
         _, _, raw = _http_request(
-            f"{self.base_url}/{urllib.parse.quote(slug)}",
+            url,
             method="DELETE",
             headers=self._headers(),
             timeout=15.0,
         )
-        return json.loads(raw.decode("utf-8")) if raw else {"ok": True, "slug": slug}
+        if not raw:
+            return {"ok": True, "slug": slug}
+        data = _decode_json(raw, url)
+        return data if isinstance(data, dict) else {"ok": True, "slug": slug}
