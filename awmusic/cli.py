@@ -172,13 +172,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "play":
+            import urllib.parse
+
             target = next((t.url for t in DEFAULT_LIBRARY if t.id == args.track), args.track)
             if not target.startswith(("http://", "https://")):
-                target = f"{deck.base_url}/sessions/{args.track}/audio/mp3"
+                if target.startswith("-"):
+                    raise DeckError(f"Invalid track identifier: {target!r}")
+                target = f"{deck.base_url}/sessions/{urllib.parse.quote(target, safe='')}/audio/mp3"
             for player, player_args in (
-                ("mpv", ["--no-video", target]),
-                ("vlc", ["--play-and-exit", target]),
-                ("ffplay", ["-nodisp", "-autoexit", target]),
+                ("mpv", ["--no-video", "--", target]),
+                ("vlc", ["--play-and-exit", "--", target]),
+                ("ffplay", ["-nodisp", "-autoexit", "-i", target]),
                 ("afplay", [target]),
             ):
                 if shutil.which(player):
