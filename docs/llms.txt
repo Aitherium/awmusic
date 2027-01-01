@@ -7,7 +7,7 @@ Generating audio or soundtrack assets for agents and broadcasts usually means up
 ## Install
 
 ```
-pip install git+https://github.com/Aitherium/awmusic.git
+pip install awmusic
 ```
 
 ## Use it in 30 seconds
@@ -27,5 +27,7 @@ Compose a local track via Iris/ACE Music, download from your deck, or publish a 
 - Repo: https://github.com/Aitherium/awmusic
 - Docs: https://aitherium.github.io/awmusic/
 - Manifest (keys + the one-line adoption story): https://aitherium.github.io/awmusic/aither-manifest.json
+
+This repository is mirrored from the AitherOS monorepo by `.github/workflows/sync-awmusic.yml`; hand edits made here are overwritten on the next sync — change the source instead.
 
 Everything Aitherium, in one file for agents: https://aitherium.com/llms.txt
